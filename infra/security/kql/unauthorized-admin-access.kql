@@ -1,0 +1,38 @@
+// EventFlow - Rule 2: Repeated unauthorized administrative access
+// Uses the application's authorization decision (event_type "authz.admin_denied": an
+// authenticated user without the admin role called an admin-only endpoint), NOT raw HTTP 403s,
+// so ordinary business-rule rejections are never counted.
+// Detects >= 3 denials for the same user within any 10-minute window.
+// Query period 20m, frequency 5m; sequences completing in [now-10m, now-5m) only.
+let threshold = 3;
+let window = 10m;
+let detectStart = ago(10m);
+let detectEnd = ago(5m);
+let denials = ContainerAppConsoleLogs_CL
+    | where TimeGenerated >= ago(20m)
+    | where ContainerAppName_s == "ca-eventflow" and Log_s has "authz.admin_denied"
+    | extend e = parse_json(Log_s)
+    | where tostring(e.log_type) == "security" and tostring(e.event_type) == "authz.admin_denied"
+    | extend EventTime = coalesce(todatetime(e.ts), TimeGenerated), UserId = tostring(e.user_id)
+    | where isnotempty(UserId)
+    | project EventTime, UserId, UserRole = tostring(e.user_role), SourceIp = tostring(e.source_ip),
+        Endpoint = tostring(e.endpoint), Method = tostring(e.method), RequestId = tostring(e.request_id),
+        Revision = RevisionName_s, ResourceId = _ResourceId;
+let detections = denials
+    | sort by UserId asc, EventTime asc
+    | extend StartUser = prev(UserId, 2), StartTime = prev(EventTime, 2)   // 2 = threshold - 1
+    | where StartUser == UserId and EventTime - StartTime <= window
+    | where EventTime >= detectStart and EventTime < detectEnd
+    | summarize DetectedAt = min(EventTime) by UserId;
+detections
+| join kind=inner (
+    denials
+    | summarize DeniedAttempts = count(), UserRole = take_any(UserRole), SourceIp = take_any(SourceIp),
+        SourceIps = make_set(SourceIp, 5), Endpoints = make_set(Endpoint, 5), FirstSeen = min(EventTime),
+        LastSeen = max(EventTime), SampleRequestIds = make_set(RequestId, 5), ResourceId = take_any(ResourceId)
+        by UserId
+    ) on UserId
+| where DeniedAttempts >= threshold
+| extend AccountName = strcat("eventflow-user-", UserId), Endpoint = tostring(Endpoints[0])
+| project DetectedAt, AccountName, UserId, UserRole, SourceIp, SourceIps, DeniedAttempts, Endpoint, Endpoints,
+    FirstSeen, LastSeen, SampleRequestIds, ResourceId

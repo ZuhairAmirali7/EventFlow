@@ -1,0 +1,31 @@
+$ docker image ls eventflow
+IMAGE                    ID             DISK USAGE   CONTENT SIZE   EXTRA
+eventflow:v0.1-standin   7592f5ed244a        323MB         81.1MB   U    
+
+$ docker inspect image
+User=10001:10001 Cmd=[uvicorn app.main:app --host 0.0.0.0 --port 8080 --workers 1 --proxy-headers --forwarded-allow-ips * --no-access-log] Exposed=map[8080/tcp:{}]
+
+$ docker ps
+NAMES     IMAGE                    STATUS
+ef        eventflow:v0.1-standin   Up 3 minutes (healthy)
+
+$ container limits
+NanoCpus=250000000 Memory=536870912 ReadOnly=true CapDrop=[ALL]
+
+$ curl http://localhost:8080/health/live
+{"status":"ok"}
+
+$ curl http://localhost:8080/health/ready
+{"status":"ready","checks":{"database":"ok"}}
+
+$ curl http://localhost:8080/api/system/info
+{"app":"eventflow","version":"0.1.0","revision":"local","replica":"vm","started_at":"2026-11-29T12:42:26Z","uptime_seconds":190.1,"environment":"demo"}
+
+$ docker stats --no-stream
+CONTAINER ID   NAME      CPU %     MEM USAGE / LIMIT   MEM %     NET I/O   BLOCK I/O   PIDS
+075bfdbe7903   ef        0.20%     85.94MiB / 512MiB   16.79%    0B / 0B   0B / 0B     2
+
+$ docker logs ef | tail -3
+{"ts":"2026-11-29T12:45:37.037Z","level":"INFO","msg":"request","request_id":"b709137f-9ced-47da-bc1e-77b705856279","method":"GET","route":"/health/live","status":200,"duration_ms":0.85,"revision":"local","replica":"vm"}
+{"ts":"2026-11-29T12:45:37.045Z","level":"INFO","msg":"request","request_id":"a6c9ea59-9ea8-4880-8140-fdda0e7dcf20","method":"GET","route":"/health/ready","status":200,"duration_ms":1.97,"revision":"local","replica":"vm"}
+{"ts":"2026-11-29T12:45:37.052Z","level":"INFO","msg":"request","request_id":"d25610ef-e7ca-42fe-b491-cb9168755c89","method":"GET","route":"/api/system/info","status":200,"duration_ms":0.75,"revision":"local","replica":"vm"}

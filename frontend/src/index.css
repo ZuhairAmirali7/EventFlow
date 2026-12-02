@@ -1,0 +1,56 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+    scrollbar-width: thin;
+    scrollbar-color: #cfc6b8 transparent;
+  }
+  body { @apply bg-bg font-sans text-body text-ink antialiased; }
+  ::selection { background: #f6e3d6; color: #1f1b16; }
+  input, textarea, select { caret-color: #c2410c; }
+  .door-mode ::selection { background: rgb(240 112 60 / 0.35); color: #efe9de; }
+  .door-mode input, .door-mode textarea { caret-color: #f0703c; }
+  :focus-visible { @apply outline-none ring-2 ring-accent ring-offset-2 ring-offset-paper; }
+  .door-mode :focus-visible { @apply ring-door-accent ring-offset-door-bg; }
+  a { text-underline-offset: 3px; }
+  button, [role='button'] { touch-action: manipulation; }
+
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: #cfc6b8; border-radius: 8px; border: 2px solid #f7f4ee; }
+  ::-webkit-scrollbar-thumb:hover { background: #b9ae9d; }
+  .door-mode { scrollbar-color: #3a3733 transparent; }
+}
+
+@layer components {
+  .container-page { @apply mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8; }
+  .card { @apply rounded-card border border-hairline bg-paper shadow-card; }
+  .link { @apply font-medium text-accent underline decoration-accent/30 underline-offset-3 transition-colors hover:decoration-accent; }
+  .tabular { font-variant-numeric: tabular-nums lining-nums; }
+  .skeleton {
+    @apply rounded-control bg-raised;
+    background-image: linear-gradient(90deg, transparent, rgb(253 251 247 / 0.7), transparent);
+    background-size: 200% 100%;
+    animation: skeleton 1.6s linear infinite;
+  }
+}
+
+@keyframes skeleton { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; scroll-behavior: auto !important; }
+  .skeleton { animation: none; background-image: none; }
+}
+
+/* Print: show only the ticket */
+@media print {
+  body { background: #fff !important; }
+  body * { visibility: hidden; }
+  #ticket-print, #ticket-print * { visibility: visible; }
+  #ticket-print { position: absolute; left: 0; top: 0; width: 100%; box-shadow: none !important; border: 1px solid #000 !important; }
+  #ticket-print .perf-notch { background: #fff !important; box-shadow: none !important; }
+  .no-print { display: none !important; }
+}

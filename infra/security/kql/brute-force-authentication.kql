@@ -1,0 +1,43 @@
+// EventFlow - Rule 1: Potential brute-force authentication attack
+// Source: EventFlow structured security events (app/security_events.py) collected by Azure
+// Container Apps into ContainerAppConsoleLogs_CL (JSON in Log_s).
+// Detects >= 5 failed logins from the same trusted source IP within any 5-minute window.
+// Query period 15m, frequency 5m. Only sequences that COMPLETE inside [now-10m, now-5m) are
+// reported, so consecutive runs never report the same sequence twice and a 5-minute
+// ingestion-delay buffer is kept.
+let threshold = 5;          // matches the application's own repeated-failure threshold
+let window = 5m;
+let detectStart = ago(10m);
+let detectEnd = ago(5m);
+let attempts = ContainerAppConsoleLogs_CL
+    | where TimeGenerated >= ago(15m)
+    | where ContainerAppName_s == "ca-eventflow" and Log_s has "security_event"
+    | extend e = parse_json(Log_s)
+    | where tostring(e.log_type) == "security"
+    | extend EventType = tostring(e.event_type)
+    | where EventType in ("auth.login.failure", "auth.rate_limited")
+    | extend EventTime = coalesce(todatetime(e.ts), TimeGenerated), SourceIp = tostring(e.source_ip)
+    | where isnotempty(SourceIp)
+    | project EventTime, SourceIp, EventType, TargetAccount = tostring(e.ctx.target_account),
+        RequestId = tostring(e.request_id), Endpoint = tostring(e.endpoint), Revision = RevisionName_s,
+        Replica = tostring(e.replica), ResourceId = _ResourceId;
+let detections = attempts
+    | where EventType == "auth.login.failure"
+    | sort by SourceIp asc, EventTime asc
+    | extend StartIp = prev(SourceIp, 4), StartTime = prev(EventTime, 4)   // 4 = threshold - 1
+    | where StartIp == SourceIp and EventTime - StartTime <= window
+    | where EventTime >= detectStart and EventTime < detectEnd
+    | summarize DetectedAt = min(EventTime) by SourceIp;
+detections
+| join kind=inner (
+    attempts
+    | summarize FailedAttempts = countif(EventType == "auth.login.failure"),
+        RateLimitedAttempts = countif(EventType == "auth.rate_limited"),
+        TargetedAccounts = dcount(TargetAccount), FirstSeen = min(EventTime), LastSeen = max(EventTime),
+        Revisions = make_set(Revision, 5), Replicas = make_set(Replica, 5),
+        SampleRequestIds = make_set(RequestId, 5), Endpoint = take_any(Endpoint), ResourceId = take_any(ResourceId)
+        by SourceIp
+    ) on SourceIp
+| where FailedAttempts >= threshold
+| project DetectedAt, SourceIp, FailedAttempts, RateLimitedAttempts, TargetedAccounts, FirstSeen, LastSeen,
+    Endpoint, Revisions, Replicas, SampleRequestIds, ResourceId

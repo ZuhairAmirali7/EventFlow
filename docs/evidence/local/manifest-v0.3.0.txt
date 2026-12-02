@@ -1,0 +1,15 @@
+Name:      docker.io/zuhairamirali7/eventflow:v0.3.0
+MediaType: application/vnd.oci.image.index.v1+json
+Digest:    sha256:9b7c6d16041cffb91a04099130408d0675f7d44cd08ab29e930384135a5b5fcf
+           
+Manifests: 
+  Name:        docker.io/zuhairamirali7/eventflow:v0.3.0@sha256:5d3d065aeb6fa89cc759dbf096cd690b4b16801fefffdf48c0e0f852971ab1c6
+  MediaType:   application/vnd.oci.image.manifest.v1+json
+  Platform:    linux/amd64
+               
+  Name:        docker.io/zuhairamirali7/eventflow:v0.3.0@sha256:5cea2506ac279eb2475d2fba30eafc5182260187b1172d24ff6c2e7ba151a52f
+  MediaType:   application/vnd.oci.image.manifest.v1+json
+  Platform:    unknown/unknown
+  Annotations: 
+    vnd.docker.reference.digest: sha256:5d3d065aeb6fa89cc759dbf096cd690b4b16801fefffdf48c0e0f852971ab1c6
+    vnd.docker.reference.type:   attestation-manifest

@@ -1,0 +1,196 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_call:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  IMAGE_NAME: eventflow:ci
+
+jobs:
+  backend:
+    name: Backend (ruff + pytest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: eventflow
+          POSTGRES_PASSWORD: eventflow
+          POSTGRES_DB: eventflow_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U eventflow -d eventflow_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      DATABASE_URL: postgresql+psycopg://eventflow:eventflow@localhost:5432/eventflow_test
+      JWT_SECRET: ci-only-not-a-secret-jwt-key-0123456789abcdef
+      SEED_DEMO_PASSWORD: ci-only-demo-password
+      APP_ENV: test
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements-dev.txt
+      - name: Install dependencies
+        run: python -m pip install -r requirements-dev.txt
+      - name: Lint (ruff)
+        run: ruff check .
+      - name: Tests
+        run: pytest --junitxml=junit-backend.xml
+      - name: Upload test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-junit
+          path: backend/junit-backend.xml
+          if-no-files-found: warn
+
+  frontend:
+    name: Frontend (lint, typecheck, test, build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - name: Lint
+        run: npm run lint
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Unit tests
+        run: npm test
+        env:
+          CI: "true"
+      - name: Build
+        run: npm run build
+
+  docker:
+    name: Docker build, smoke and Trivy scan
+    needs: [backend, frontend]
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build image (no push)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          push: false
+          tags: ${{ env.IMAGE_NAME }}
+          build-args: |
+            APP_VERSION=ci-${{ github.sha }}
+            GIT_SHA=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Container smoke test (liveness, non-root, limits)
+        run: |
+          set -euo pipefail
+          docker run -d --name ef-ci --cpus 0.25 --memory 512m --read-only --tmpfs /tmp \
+            --cap-drop ALL --security-opt no-new-privileges \
+            -e DATABASE_URL=postgresql+psycopg://x:x@127.0.0.1:1/x \
+            -e JWT_SECRET=ci-only-not-a-secret-jwt-key-0123456789abcdef \
+            -e APP_ENV=test -p 8080:8080 "$IMAGE_NAME"
+          ok=0
+          for _ in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8080/health/live; then ok=1; echo; break; fi
+            sleep 2
+          done
+          if [ "$ok" != 1 ]; then docker logs ef-ci; exit 1; fi
+          uid="$(docker exec ef-ci id -u)"
+          echo "container uid: $uid"
+          [ "$uid" != 0 ] || { echo "container runs as root"; exit 1; }
+          curl -fsS http://127.0.0.1:8080/ -o /dev/null || { echo "SPA not served"; docker logs ef-ci; exit 1; }
+          docker logs ef-ci | tail -n 20
+          docker rm -f ef-ci
+      - name: Trivy scan (SARIF, HIGH and CRITICAL, informational)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: ${{ env.IMAGE_NAME }}
+          format: sarif
+          output: trivy-results.sarif
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "0"
+      - name: Upload SARIF to code scanning
+        if: always() && github.event.pull_request.head.repo.fork != true
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: trivy-results.sarif
+          category: trivy-image
+        continue-on-error: true
+      - name: Trivy gate (fail on fixable CRITICAL)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: ${{ env.IMAGE_NAME }}
+          format: table
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+
+  iac:
+    name: Bicep build (infra + security SIEM/SOAR)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile every Bicep template and validate playbook/workbook JSON
+        run: |
+          set -euo pipefail
+          az bicep install
+          for f in infra/*.bicep infra/security/*.bicep; do
+            echo "bicep build $f"; az bicep build --file "$f" --stdout > /dev/null
+          done
+          python3 -c "import json; [json.load(open(p)) for p in ('infra/security/playbook/workflow.json', 'infra/security/workbook/security-workbook.json')]"
+
+  secret-scan:
+    name: Secret scan (gitleaks)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Only needed for organisation-owned repositories; personal repositories need no licence.
+          GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}

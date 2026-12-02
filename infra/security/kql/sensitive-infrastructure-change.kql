@@ -1,0 +1,36 @@
+// EventFlow - Rule 3: Sensitive Azure infrastructure change
+// Source: Azure Activity log (AzureActivity, free data source) streamed to log-eventflow.
+// Flags security-relevant control-plane operations only; ordinary deployments
+// (containerApps/write, revisions) are deliberately NOT included.
+// Scope: role assignments anywhere in the EventFlow subscription (they grant access to
+// rg-eventflow), everything else only inside rg-eventflow.
+// Query period 30m, frequency 15m; reports events in [now-30m, now-15m) only (non-overlapping
+// windows with a 15-minute buffer for Activity log ingestion delay).
+let sensitiveOps = dynamic([
+    "MICROSOFT.AUTHORIZATION/ROLEASSIGNMENTS/WRITE",
+    "MICROSOFT.AUTHORIZATION/ROLEASSIGNMENTS/DELETE",
+    "MICROSOFT.MANAGEDIDENTITY/USERASSIGNEDIDENTITIES/WRITE",
+    "MICROSOFT.MANAGEDIDENTITY/USERASSIGNEDIDENTITIES/DELETE",
+    "MICROSOFT.MANAGEDIDENTITY/USERASSIGNEDIDENTITIES/FEDERATEDIDENTITYCREDENTIALS/WRITE",
+    "MICROSOFT.APP/CONTAINERAPPS/LISTSECRETS/ACTION",
+    "MICROSOFT.APP/CONTAINERAPPS/AUTHCONFIGS/WRITE",
+    "MICROSOFT.APP/CONTAINERAPPS/AUTHCONFIGS/DELETE",
+    "MICROSOFT.OPERATIONALINSIGHTS/WORKSPACES/SHAREDKEYS/ACTION",
+    "MICROSOFT.INSIGHTS/DIAGNOSTICSETTINGS/DELETE",
+    "MICROSOFT.SECURITYINSIGHTS/ALERTRULES/DELETE",
+    "MICROSOFT.SECURITYINSIGHTS/AUTOMATIONRULES/DELETE"
+]);
+AzureActivity
+| where TimeGenerated between (ago(30m) .. ago(15m))
+| where CategoryValue == "Administrative" and ActivityStatusValue in ("Success", "Succeeded")
+| extend Op = toupper(OperationNameValue)
+| where Op in (sensitiveOps)
+| where ResourceGroup =~ "rg-eventflow" or Op startswith "MICROSOFT.AUTHORIZATION/ROLEASSIGNMENTS/"
+| extend RoleDefinitionId = extract(@"roleDefinitions/([0-9a-fA-F-]{36})", 1, tostring(Properties_d.requestbody))
+| summarize Operations = make_set(OperationNameValue, 10), OperationCount = count(),
+    FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated), RoleDefinitionIds = make_set(RoleDefinitionId, 5),
+    CorrelationIds = make_set(CorrelationId, 5)
+    by Caller, CallerIpAddress, ResourceId = _ResourceId, ResourceGroup
+| extend Operation = tostring(Operations[0])
+| project LastSeen, Caller, CallerIpAddress, Operation, Operations, OperationCount, ResourceGroup, ResourceId,
+    RoleDefinitionIds, FirstSeen, CorrelationIds

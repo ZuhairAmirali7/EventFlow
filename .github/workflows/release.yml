@@ -1,0 +1,266 @@
+name: Release and deploy
+
+# Triggered by a version tag (v1.2.3) or manually. Deployment needs approval from the
+# GitHub "production" environment (configure required reviewers in repository settings).
+on:
+  push:
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to build and deploy, without the leading v (e.g. 1.2.3). Required when not run from a tag."
+        required: false
+        type: string
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test (reuse CI)
+    if: github.event.repository.fork == false
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+      security-events: write
+      pull-requests: read
+    secrets: inherit
+
+  build-and-push:
+    name: Build, push and scan image
+    needs: test
+    if: github.event.repository.fork == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+      digest: ${{ steps.build.outputs.digest }}
+      image: ${{ steps.ver.outputs.image }}
+    env:
+      DOCKERHUB_REPO: ${{ vars.DOCKERHUB_REPO }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Resolve version
+        id: ver
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            version="${GITHUB_REF_NAME#v}"
+          else
+            version="${INPUT_VERSION:-}"
+          fi
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Invalid or missing version '$version' (expected semver such as 1.2.3). Run from a v*.*.* tag or pass the version input."
+            exit 1
+          fi
+          if [ -z "${DOCKERHUB_REPO:-}" ]; then
+            echo "::error::Repository variable DOCKERHUB_REPO (e.g. myuser/eventflow) is not set."
+            exit 1
+          fi
+          {
+            echo "version=$version"
+            echo "image=docker.io/${DOCKERHUB_REPO}"
+            echo "build_date=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          } >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Image metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ steps.ver.outputs.image }}
+          flavor: |
+            latest=false
+          tags: |
+            type=raw,value=${{ steps.ver.outputs.version }}
+            type=sha,prefix=sha-,format=short
+      - name: Build and push (linux/amd64)
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            APP_VERSION=${{ steps.ver.outputs.version }}
+            GIT_SHA=${{ github.sha }}
+            BUILD_DATE=${{ steps.ver.outputs.build_date }}
+          provenance: true
+          sbom: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Show digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          echo "Pushed ${{ steps.ver.outputs.image }}@${DIGEST}"
+          {
+            echo "### Image"
+            echo "\`${{ steps.ver.outputs.image }}@${DIGEST}\`"
+            echo
+            echo "Tags:"
+            echo '```'
+            echo "${{ steps.meta.outputs.tags }}"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Trivy scan of the pushed digest (fail on fixable CRITICAL)
+        uses: aquasecurity/trivy-action@0.28.0
+        env:
+          TRIVY_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          TRIVY_PASSWORD: ${{ secrets.DOCKERHUB_TOKEN }}
+        with:
+          image-ref: ${{ steps.ver.outputs.image }}@${{ steps.build.outputs.digest }}
+          format: table
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+
+  deploy:
+    name: Deploy to Azure Container Apps
+    needs: build-and-push
+    if: github.event.repository.fork == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: production
+    permissions:
+      id-token: write
+      contents: read
+    env:
+      RG: ${{ vars.AZURE_RG }}
+      APP: ${{ vars.AZURE_APP_NAME }}
+      MIGRATE_JOB: ${{ vars.AZURE_MIGRATE_JOB }}
+      VERSION: ${{ needs.build-and-push.outputs.version }}
+      IMAGE_REF: ${{ needs.build-and-push.outputs.image }}@${{ needs.build-and-push.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Azure login (OIDC, no client secret)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Capture the currently serving revision and image (rollback target)
+        id: prev
+        run: |
+          set -euo pipefail
+          az extension add --name containerapp --upgrade --only-show-errors
+          mode="$(az containerapp show -n "$APP" -g "$RG" --query properties.configuration.activeRevisionsMode -o tsv)"
+          prev_rev="$(az containerapp show -n "$APP" -g "$RG" --query properties.latestReadyRevisionName -o tsv)"
+          prev_image="$(az containerapp show -n "$APP" -g "$RG" --query 'properties.template.containers[0].image' -o tsv)"
+          prev_version="$(az containerapp show -n "$APP" -g "$RG" --query "properties.template.containers[0].env[?name=='APP_VERSION'].value | [0]" -o tsv)"
+          fqdn="$(az containerapp show -n "$APP" -g "$RG" --query properties.configuration.ingress.fqdn -o tsv)"
+          {
+            echo "mode=$mode"
+            echo "rev=$prev_rev"
+            echo "image=$prev_image"
+            echo "version=$prev_version"
+            echo "fqdn=$fqdn"
+          } >> "$GITHUB_OUTPUT"
+          echo "Previous: revision=$prev_rev image=$prev_image version=$prev_version mode=$mode"
+      - name: Run database migrations (Container Apps Job, if configured)
+        run: |
+          set -euo pipefail
+          if [ -z "${MIGRATE_JOB:-}" ]; then
+            echo "::warning::Repository variable AZURE_MIGRATE_JOB is not set: skipping automated migrations. Run 'python -m app.migrate' manually first (docs/DEPLOYMENT.md section 8). Migrations must be backwards compatible."
+            exit 0
+          fi
+          az containerapp job update -n "$MIGRATE_JOB" -g "$RG" --image "$IMAGE_REF" --only-show-errors -o none
+          exec_name="$(az containerapp job start -n "$MIGRATE_JOB" -g "$RG" --query name -o tsv)"
+          echo "Started migration execution $exec_name"
+          for _ in $(seq 1 60); do
+            status="$(az containerapp job execution show -n "$MIGRATE_JOB" -g "$RG" --job-execution-name "$exec_name" --query properties.status -o tsv)"
+            echo "migration status: $status"
+            case "$status" in
+              Succeeded) exit 0 ;;
+              Failed|Stopped|Degraded) echo "::error::Migration job ended with status $status"; exit 1 ;;
+            esac
+            sleep 10
+          done
+          echo "::error::Timed out waiting for the migration job"
+          exit 1
+      - name: Deploy new revision
+        id: deploy
+        run: |
+          set -euo pipefail
+          suffix="v${VERSION//[^0-9A-Za-z]/-}"
+          suffix="$(echo "$suffix" | tr '[:upper:]' '[:lower:]')"
+          if [ "${GITHUB_RUN_ATTEMPT:-1}" != "1" ]; then suffix="${suffix}-a${GITHUB_RUN_ATTEMPT}"; fi
+          echo "suffix=$suffix" >> "$GITHUB_OUTPUT"
+          az containerapp update -n "$APP" -g "$RG" \
+            --image "$IMAGE_REF" \
+            --revision-suffix "$suffix" \
+            --set-env-vars "APP_VERSION=$VERSION" "TRUSTED_PROXY_HOPS=1" \
+            --only-show-errors -o none
+          new_rev="$(az containerapp revision list -n "$APP" -g "$RG" --query "[?ends_with(name, '--$suffix')].name | [0]" -o tsv)"
+          echo "rev=$new_rev" >> "$GITHUB_OUTPUT"
+          echo "New revision: $new_rev"
+      - name: Smoke test
+        id: smoke
+        env:
+          PREV_MODE: ${{ steps.prev.outputs.mode }}
+          FQDN: ${{ steps.prev.outputs.fqdn }}
+          NEW_REV: ${{ steps.deploy.outputs.rev }}
+        run: |
+          set -euo pipefail
+          target="https://${FQDN}"
+          if [ "$PREV_MODE" = "Multiple" ]; then
+            # In multiple-revision mode test the new revision through its own FQDN, then promote it.
+            rev_fqdn="$(az containerapp revision show -n "$APP" -g "$RG" --revision "$NEW_REV" --query properties.fqdn -o tsv)"
+            target="https://${rev_fqdn}"
+          fi
+          EXPECT_VERSION="$VERSION" scripts/smoke.sh "$target" --retries 12
+          if [ "$PREV_MODE" = "Multiple" ]; then
+            az containerapp ingress traffic set -n "$APP" -g "$RG" --revision-weight "${NEW_REV}=100" -o none
+            EXPECT_VERSION="$VERSION" scripts/smoke.sh "https://${FQDN}" --retries 6
+          fi
+      - name: Roll back automatically on failure
+        if: failure() && (steps.smoke.outcome == 'failure' || steps.deploy.outcome == 'failure')
+        env:
+          PREV_MODE: ${{ steps.prev.outputs.mode }}
+          PREV_REV: ${{ steps.prev.outputs.rev }}
+          PREV_IMAGE: ${{ steps.prev.outputs.image }}
+          PREV_VERSION: ${{ steps.prev.outputs.version }}
+        run: |
+          set -uo pipefail
+          echo "::error::Deployment of $VERSION failed verification. Rolling back to $PREV_REV ($PREV_IMAGE)."
+          if [ -z "$PREV_REV" ]; then echo "No previous revision recorded; manual action required."; exit 1; fi
+          if [ "$PREV_MODE" = "Multiple" ]; then
+            az containerapp revision activate -n "$APP" -g "$RG" --revision "$PREV_REV" -o none || true
+            az containerapp ingress traffic set -n "$APP" -g "$RG" --revision-weight "${PREV_REV}=100" -o none
+          else
+            # Single mode: redeploy the previous image reference as a new revision.
+            az containerapp update -n "$APP" -g "$RG" --image "$PREV_IMAGE" \
+              --revision-suffix "rollback-${GITHUB_RUN_ID}" \
+              --set-env-vars "APP_VERSION=${PREV_VERSION:-unknown}" -o none
+          fi
+          echo "Rollback issued. Verify with: az containerapp revision list -n $APP -g $RG -o table"
+          exit 1
+      - name: Summary
+        if: success()
+        env:
+          FQDN: ${{ steps.prev.outputs.fqdn }}
+          NEW_REV: ${{ steps.deploy.outputs.rev }}
+        run: |
+          {
+            echo "### Deployed"
+            echo "- version: \`$VERSION\`"
+            echo "- revision: \`$NEW_REV\`"
+            echo "- image: \`$IMAGE_REF\`"
+            echo "- URL: https://$FQDN"
+            echo "- previous (retained for rollback): \`${{ steps.prev.outputs.rev }}\`"
+          } >> "$GITHUB_STEP_SUMMARY"

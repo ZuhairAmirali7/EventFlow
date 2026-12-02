@@ -1,0 +1,19 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "namePrefix": { "value": "eventflow" },
+    "containerImage": { "value": "docker.io/YOUR_DOCKERHUB_USER/eventflow@sha256:REPLACE_WITH_DIGEST" },
+    "appVersion": { "value": "0.1.0" },
+    "minReplicas": { "value": 0 },
+    "maxReplicas": { "value": 5 },
+    "cpu": { "value": "0.25" },
+    "memory": { "value": "0.5Gi" },
+    "concurrentRequests": { "value": "10" },
+    "revisionMode": { "value": "Single" },
+    "enableLogAnalytics": { "value": true },
+    "logRetentionDays": { "value": 30 },
+    "alertEmail": { "value": "" },
+    "tags": { "value": { "project": "eventflow", "environment": "demo" } }
+  }
+}

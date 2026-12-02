@@ -1,0 +1,121 @@
+#0 building with "eventflow-builder" instance using docker-container driver
+
+#1 [internal] booting buildkit
+#1 starting container buildx_buildkit_eventflow-builder0
+#1 starting container buildx_buildkit_eventflow-builder0 0.5s done
+#1 DONE 0.5s
+
+#2 [internal] load build definition from Dockerfile
+#2 transferring dockerfile: 2.94kB done
+#2 DONE 0.0s
+
+#3 [internal] load metadata for docker.io/library/python:3.12-slim-bookworm
+#3 ...
+
+#4 [auth] library/node:pull token for registry-1.docker.io
+#4 DONE 0.0s
+
+#5 [auth] library/python:pull token for registry-1.docker.io
+#5 DONE 0.0s
+
+#6 [internal] load metadata for docker.io/library/node:22.12-alpine
+#6 DONE 2.9s
+
+#3 [internal] load metadata for docker.io/library/python:3.12-slim-bookworm
+#3 DONE 3.1s
+
+#7 [internal] load .dockerignore
+#7 transferring context: 390B done
+#7 DONE 0.0s
+
+#8 [frontend 1/6] FROM docker.io/library/node:22.12-alpine@sha256:51eff88af6dff26f59316b6e356188ffa2c422bd3c3b76f2556a2e7e89d080bd
+#8 resolve docker.io/library/node:22.12-alpine@sha256:51eff88af6dff26f59316b6e356188ffa2c422bd3c3b76f2556a2e7e89d080bd done
+#8 DONE 0.0s
+
+#9 [deps 1/5] FROM docker.io/library/python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
+#9 resolve docker.io/library/python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64 done
+#9 CACHED
+
+#10 [internal] load build context
+#10 transferring context: 517.95kB 0.0s done
+#10 DONE 0.0s
+
+#11 [frontend 4/6] RUN npm ci --no-audit --no-fund
+#11 CACHED
+
+#12 [frontend 5/6] COPY frontend/ ./
+#12 CACHED
+
+#13 [frontend 2/6] WORKDIR /src
+#13 CACHED
+
+#14 [frontend 3/6] COPY frontend/package.json frontend/package-lock.json ./
+#14 CACHED
+
+#15 [deps 3/5] WORKDIR /build
+#15 CACHED
+
+#16 [deps 4/5] COPY backend/requirements.txt ./
+#16 CACHED
+
+#17 [deps 2/5] RUN python3 -m venv /opt/venv
+#17 CACHED
+
+#18 [frontend 6/6] RUN npm run build
+#18 CACHED
+
+#19 [deps 5/5] RUN /opt/venv/bin/python -m pip install --no-cache-dir -r requirements.txt
+#19 CACHED
+
+#20 [runtime 2/8] RUN groupadd --system --gid 10001 app  && useradd --system --uid 10001 --gid 10001 --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin app
+#20 0.144 useradd warning: app's uid 10001 is greater than SYS_UID_MAX 999
+#20 DONE 0.2s
+
+#21 [runtime 3/8] WORKDIR /app
+#21 DONE 0.0s
+
+#22 [runtime 4/8] COPY --from=deps --chmod=a+rX /opt/venv /opt/venv
+#22 DONE 1.2s
+
+#23 [runtime 5/8] COPY --chmod=a+rX backend/app ./app
+#23 DONE 0.0s
+
+#24 [runtime 6/8] COPY --chmod=a+rX backend/alembic ./alembic
+#24 DONE 0.0s
+
+#25 [runtime 7/8] COPY --chmod=a+rX backend/alembic.ini ./alembic.ini
+#25 DONE 0.0s
+
+#26 [runtime 8/8] COPY --from=frontend --chmod=a+rX /src/dist ./static
+#26 DONE 0.0s
+
+#27 exporting to image
+#27 exporting layers
+#27 exporting layers 1.8s done
+#27 exporting manifest sha256:5d3d065aeb6fa89cc759dbf096cd690b4b16801fefffdf48c0e0f852971ab1c6 done
+#27 exporting config sha256:e926be8f7fd9e0ac3bed6a0e8de16e4ed84ae1ede4304c02010de1afec87fcde done
+#27 exporting attestation manifest sha256:5cea2506ac279eb2475d2fba30eafc5182260187b1172d24ff6c2e7ba151a52f done
+#27 exporting manifest list sha256:9b7c6d16041cffb91a04099130408d0675f7d44cd08ab29e930384135a5b5fcf done
+#27 pushing layers
+#27 ...
+
+#28 [auth] zuhairamirali7/eventflow:pull,push token for registry-1.docker.io
+#28 DONE 0.0s
+
+#27 exporting to image
+#27 pushing layers 385.2s done
+#27 pushing manifest for docker.io/zuhairamirali7/eventflow:v0.3.0@sha256:9b7c6d16041cffb91a04099130408d0675f7d44cd08ab29e930384135a5b5fcf
+#27 ...
+
+#29 [auth] zuhairamirali7/eventflow:pull,push token for registry-1.docker.io
+#29 DONE 0.0s
+
+#27 exporting to image
+#27 pushing manifest for docker.io/zuhairamirali7/eventflow:v0.3.0@sha256:9b7c6d16041cffb91a04099130408d0675f7d44cd08ab29e930384135a5b5fcf 7.9s done
+#27 pushing layers
+#27 pushing layers 1.4s done
+#27 pushing manifest for docker.io/zuhairamirali7/eventflow:sha-unknown@sha256:9b7c6d16041cffb91a04099130408d0675f7d44cd08ab29e930384135a5b5fcf
+#27 pushing manifest for docker.io/zuhairamirali7/eventflow:sha-unknown@sha256:9b7c6d16041cffb91a04099130408d0675f7d44cd08ab29e930384135a5b5fcf 2.4s done
+#27 DONE 398.7s
+
+View build details: docker-desktop://dashboard/build/eventflow-builder/eventflow-builder0/mzspapqqy71hlykkaordg5c87

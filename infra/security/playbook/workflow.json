@@ -1,0 +1,359 @@
+{
+  "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "$connections": {
+      "type": "Object",
+      "defaultValue": {}
+    },
+    "notificationEmail": {
+      "type": "String",
+      "defaultValue": ""
+    },
+    "ruleBruteForceId": {
+      "type": "String",
+      "defaultValue": ""
+    },
+    "ruleAdminAccessId": {
+      "type": "String",
+      "defaultValue": ""
+    },
+    "ruleInfraChangeId": {
+      "type": "String",
+      "defaultValue": ""
+    }
+  },
+  "triggers": {
+    "Microsoft_Sentinel_incident": {
+      "type": "ApiConnectionWebhook",
+      "inputs": {
+        "host": {
+          "connection": {
+            "name": "@parameters('$connections')['azuresentinel']['connectionId']"
+          }
+        },
+        "body": {
+          "callback_url": "@{listCallbackUrl()}"
+        },
+        "path": "/incident-creation"
+      }
+    }
+  },
+  "actions": {
+    "Extract_incident": {
+      "type": "Compose",
+      "runAfter": {},
+      "inputs": {
+        "incidentArmId": "@{triggerBody()?['object']?['id']}",
+        "incidentNumber": "@{triggerBody()?['object']?['properties']?['incidentNumber']}",
+        "title": "@{triggerBody()?['object']?['properties']?['title']}",
+        "severity": "@{triggerBody()?['object']?['properties']?['severity']}",
+        "createdTimeUtc": "@{triggerBody()?['object']?['properties']?['createdTimeUtc']}",
+        "incidentUrl": "@{triggerBody()?['object']?['properties']?['incidentUrl']}",
+        "alertCount": "@length(coalesce(triggerBody()?['object']?['properties']?['Alerts'], json('[]')))",
+        "firstAlertDescription": "@{first(coalesce(triggerBody()?['object']?['properties']?['Alerts'], json('[{}]')))?['properties']?['description']}",
+        "detectionRule": "@{join(coalesce(triggerBody()?['object']?['properties']?['additionalData']?['alertProductNames'], json('[]')), ', ')}",
+        "isBruteForce": "@contains(toLower(string(triggerBody()?['object']?['properties']?['relatedAnalyticRuleIds'])), toLower(parameters('ruleBruteForceId')))",
+        "isAdminAccess": "@contains(toLower(string(triggerBody()?['object']?['properties']?['relatedAnalyticRuleIds'])), toLower(parameters('ruleAdminAccessId')))",
+        "isInfraChange": "@contains(toLower(string(triggerBody()?['object']?['properties']?['relatedAnalyticRuleIds'])), toLower(parameters('ruleInfraChangeId')))"
+      }
+    },
+    "Select_entities": {
+      "type": "Select",
+      "runAfter": {
+        "Extract_incident": [
+          "Succeeded"
+        ]
+      },
+      "inputs": {
+        "from": "@coalesce(triggerBody()?['object']?['properties']?['relatedEntities'], json('[]'))",
+        "select": "@{item()?['kind']}: @{coalesce(item()?['properties']?['friendlyName'], item()?['properties']?['address'], item()?['properties']?['resourceId'], item()?['name'])}"
+      }
+    },
+    "Classify": {
+      "type": "Compose",
+      "runAfter": {
+        "Select_entities": [
+          "Succeeded"
+        ]
+      },
+      "inputs": {
+        "category": "@{if(outputs('Extract_incident')['isBruteForce'], 'Potential Brute-Force Activity', if(outputs('Extract_incident')['isAdminAccess'], 'Repeated Unauthorized Administrative Access', if(outputs('Extract_incident')['isInfraChange'], 'Sensitive Infrastructure Change', 'EventFlow Security Incident')))}",
+        "tags": "@union(createArray('EventFlow','AutomatedResponse','RequiresReview'), if(outputs('Extract_incident')['isBruteForce'], createArray('Authentication'), createArray()), if(outputs('Extract_incident')['isAdminAccess'], createArray('UnauthorizedAccess'), createArray()), if(outputs('Extract_incident')['isInfraChange'], createArray('InfrastructureChange'), createArray()))",
+        "nextStep": "@{if(outputs('Extract_incident')['isBruteForce'], 'Run the brute-force KQL for the source IP in Sentinel Logs, check whether any login from that IP later succeeded (event_type auth.login.success) and whether the targeted account needs a password reset. Consider an ingress IP restriction only after human review.', if(outputs('Extract_incident')['isAdminAccess'], 'Identify the EventFlow user from the account entity (eventflow-user-<id>), review their recent security events and decide whether the account is compromised or misusing the UI. Do not change roles automatically.', if(outputs('Extract_incident')['isInfraChange'], 'Confirm with the subscription owner that the Azure change was planned; review the Activity log entry (caller, role definition, scope) and revert it if unauthorised.', 'Review the incident in Microsoft Sentinel.')))}",
+        "entities": "@{join(body('Select_entities'), '; ')}"
+      }
+    },
+    "Scope_enrich": {
+      "type": "Scope",
+      "runAfter": {
+        "Classify": [
+          "Succeeded"
+        ]
+      },
+      "actions": {
+        "Get_incident": {
+          "type": "Http",
+          "runAfter": {},
+          "inputs": {
+            "method": "GET",
+            "uri": "https://management.azure.com@{triggerBody()?['object']?['id']}?api-version=2024-09-01",
+            "authentication": {
+              "type": "ManagedServiceIdentity",
+              "audience": "https://management.azure.com/"
+            },
+            "retryPolicy": {
+              "type": "exponential",
+              "count": 4,
+              "interval": "PT10S",
+              "minimumInterval": "PT5S",
+              "maximumInterval": "PT1M"
+            }
+          }
+        },
+        "Already_processed": {
+          "type": "If",
+          "runAfter": {
+            "Get_incident": [
+              "Succeeded"
+            ]
+          },
+          "expression": {
+            "and": [
+              {
+                "contains": [
+                  "@string(body('Get_incident')?['properties']?['labels'])",
+                  "\"AutomatedResponse\""
+                ]
+              }
+            ]
+          },
+          "actions": {
+            "Stop_duplicate": {
+              "type": "Terminate",
+              "runAfter": {},
+              "inputs": {
+                "runStatus": "Cancelled"
+              }
+            }
+          },
+          "else": {
+            "actions": {}
+          }
+        },
+        "Build_labels": {
+          "type": "Select",
+          "runAfter": {
+            "Already_processed": [
+              "Succeeded"
+            ]
+          },
+          "inputs": {
+            "from": "@outputs('Classify')['tags']",
+            "select": {
+              "labelName": "@item()",
+              "labelType": "User"
+            }
+          }
+        },
+        "Update_incident_tags": {
+          "type": "Http",
+          "runAfter": {
+            "Build_labels": [
+              "Succeeded"
+            ]
+          },
+          "inputs": {
+            "method": "PUT",
+            "uri": "https://management.azure.com@{triggerBody()?['object']?['id']}?api-version=2024-09-01",
+            "authentication": {
+              "type": "ManagedServiceIdentity",
+              "audience": "https://management.azure.com/"
+            },
+            "retryPolicy": {
+              "type": "exponential",
+              "count": 4,
+              "interval": "PT10S",
+              "minimumInterval": "PT5S",
+              "maximumInterval": "PT1M"
+            },
+            "body": {
+              "etag": "@{body('Get_incident')?['etag']}",
+              "properties": {
+                "title": "@{body('Get_incident')?['properties']?['title']}",
+                "description": "@{body('Get_incident')?['properties']?['description']}",
+                "severity": "@{body('Get_incident')?['properties']?['severity']}",
+                "status": "@{body('Get_incident')?['properties']?['status']}",
+                "labels": "@union(coalesce(body('Get_incident')?['properties']?['labels'], json('[]')), body('Build_labels'))"
+              }
+            },
+            "headers": {
+              "Content-Type": "application/json"
+            }
+          }
+        },
+        "Add_investigation_comment": {
+          "type": "Http",
+          "runAfter": {
+            "Update_incident_tags": [
+              "Succeeded"
+            ]
+          },
+          "inputs": {
+            "method": "PUT",
+            "uri": "https://management.azure.com@{triggerBody()?['object']?['id']}/comments/@{guid()}?api-version=2024-09-01",
+            "authentication": {
+              "type": "ManagedServiceIdentity",
+              "audience": "https://management.azure.com/"
+            },
+            "retryPolicy": {
+              "type": "exponential",
+              "count": 4,
+              "interval": "PT10S",
+              "minimumInterval": "PT5S",
+              "maximumInterval": "PT1M"
+            },
+            "body": {
+              "properties": {
+                "message": "<p><b>EventFlow automated investigation (SOAR playbook)</b></p><p>Classification: @{outputs('Classify')['category']}<br>Severity: @{outputs('Extract_incident')['severity']}<br>Alerts in incident: @{outputs('Extract_incident')['alertCount']}<br>Summary: @{outputs('Extract_incident')['firstAlertDescription']}<br>Entities: @{outputs('Classify')['entities']}<br>Tags applied: @{join(outputs('Classify')['tags'], ', ')}</p><p>Recommended next step: @{outputs('Classify')['nextStep']}</p><p>No automatic blocking, account changes or resource changes were made. The incident remains open for human review.</p>"
+              }
+            },
+            "headers": {
+              "Content-Type": "application/json"
+            }
+          }
+        }
+      }
+    },
+    "Scope_notify": {
+      "type": "Scope",
+      "runAfter": {
+        "Scope_enrich": [
+          "Succeeded",
+          "Failed",
+          "TimedOut"
+        ]
+      },
+      "actions": {
+        "Send_notification_email": {
+          "type": "ApiConnection",
+          "runAfter": {},
+          "inputs": {
+            "host": {
+              "connection": {
+                "name": "@parameters('$connections')['office365']['connectionId']"
+              }
+            },
+            "method": "post",
+            "path": "/v2/Mail",
+            "retryPolicy": {
+              "type": "exponential",
+              "count": 4,
+              "interval": "PT10S",
+              "minimumInterval": "PT5S",
+              "maximumInterval": "PT1M"
+            },
+            "body": {
+              "To": "@parameters('notificationEmail')",
+              "Subject": "EventFlow Security Alert — @{outputs('Classify')['category']}",
+              "Importance": "High",
+              "Body": "<h3>EventFlow Security Alert — @{outputs('Classify')['category']}</h3><table><tr><td><b>Incident</b></td><td>#@{outputs('Extract_incident')['incidentNumber']} — @{outputs('Extract_incident')['title']}</td></tr><tr><td><b>Detected (UTC)</b></td><td>@{outputs('Extract_incident')['createdTimeUtc']}</td></tr><tr><td><b>Severity</b></td><td>@{outputs('Extract_incident')['severity']}</td></tr><tr><td><b>Detection rule</b></td><td>@{outputs('Classify')['category']} (@{outputs('Extract_incident')['detectionRule']})</td></tr><tr><td><b>Activity</b></td><td>@{outputs('Extract_incident')['firstAlertDescription']}</td></tr><tr><td><b>Alerts grouped</b></td><td>@{outputs('Extract_incident')['alertCount']}</td></tr><tr><td><b>Affected entities</b></td><td>@{outputs('Classify')['entities']}</td></tr><tr><td><b>Automated actions</b></td><td>Enrichment scope: @{actions('Scope_enrich')?['status']}. Tags: @{join(outputs('Classify')['tags'], ', ')}. Investigation comment added. No blocking or remediation performed.</td></tr><tr><td><b>Recommended next step</b></td><td>@{outputs('Classify')['nextStep']}</td></tr></table><p><a href=\"@{outputs('Extract_incident')['incidentUrl']}\">Open the incident in Microsoft Sentinel</a></p><p style=\"color:#666\">Sent by the EventFlow SOAR playbook (Azure Logic Apps). Contains no passwords, tokens or personal data.</p>"
+            }
+          }
+        }
+      }
+    },
+    "Record_outcome": {
+      "type": "Compose",
+      "runAfter": {
+        "Scope_notify": [
+          "Succeeded",
+          "Failed",
+          "Skipped",
+          "TimedOut"
+        ]
+      },
+      "inputs": {
+        "enrichment": "@{coalesce(actions('Scope_enrich')?['status'], 'Unknown')}",
+        "notification": "@{coalesce(actions('Scope_notify')?['status'], 'Unknown')}"
+      }
+    },
+    "Add_outcome_comment": {
+      "type": "Http",
+      "runAfter": {
+        "Record_outcome": [
+          "Succeeded"
+        ]
+      },
+      "inputs": {
+        "method": "PUT",
+        "uri": "https://management.azure.com@{triggerBody()?['object']?['id']}/comments/@{guid()}?api-version=2024-09-01",
+        "authentication": {
+          "type": "ManagedServiceIdentity",
+          "audience": "https://management.azure.com/"
+        },
+        "retryPolicy": {
+          "type": "exponential",
+          "count": 4,
+          "interval": "PT10S",
+          "minimumInterval": "PT5S",
+          "maximumInterval": "PT1M"
+        },
+        "body": {
+          "properties": {
+            "message": "<p><b>EventFlow SOAR outcome</b>: enrichment = @{outputs('Record_outcome')['enrichment']}, notification = @{outputs('Record_outcome')['notification']}. Logic App run: @{workflow()?['run']?['name']}</p>"
+          }
+        },
+        "headers": {
+          "Content-Type": "application/json"
+        }
+      }
+    },
+    "Fail_run_if_any_step_failed": {
+      "type": "If",
+      "runAfter": {
+        "Add_outcome_comment": [
+          "Succeeded",
+          "Failed"
+        ]
+      },
+      "expression": {
+        "or": [
+          {
+            "not": {
+              "equals": [
+                "@outputs('Record_outcome')['enrichment']",
+                "Succeeded"
+              ]
+            }
+          },
+          {
+            "not": {
+              "equals": [
+                "@outputs('Record_outcome')['notification']",
+                "Succeeded"
+              ]
+            }
+          }
+        ]
+      },
+      "actions": {
+        "Terminate_failed": {
+          "type": "Terminate",
+          "runAfter": {},
+          "inputs": {
+            "runStatus": "Failed",
+            "runError": {
+              "code": "AutomatedResponseIncomplete",
+              "message": "Enrichment: @{outputs('Record_outcome')['enrichment']}; notification: @{outputs('Record_outcome')['notification']}. See failed actions in run history."
+            }
+          }
+        }
+      },
+      "else": {
+        "actions": {}
+      }
+    }
+  },
+  "outputs": {}
+}
