@@ -16,6 +16,7 @@ ignore = ["B008", "S101", "S311", "UP042", "E501"]
 "alembic/*" = ["E501"]
 
 [tool.pytest.ini_options]
+pythonpath = ["."]
 testpaths = ["tests"]
 addopts = "-q"
 filterwarnings = ["ignore::DeprecationWarning", "ignore::starlette.exceptions.StarletteDeprecationWarning"]
