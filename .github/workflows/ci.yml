@@ -136,7 +136,7 @@ jobs:
           docker logs ef-ci | tail -n 20
           docker rm -f ef-ci
       - name: Trivy scan (SARIF, HIGH and CRITICAL, informational)
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: ${{ env.IMAGE_NAME }}
           format: sarif
@@ -152,7 +152,7 @@ jobs:
           category: trivy-image
         continue-on-error: true
       - name: Trivy gate (fail on fixable CRITICAL)
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: ${{ env.IMAGE_NAME }}
           format: table
