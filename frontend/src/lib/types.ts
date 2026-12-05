@@ -30,7 +30,7 @@ export interface BookingItem { tier_id: number; tier_name: string; quantity: num
 export interface Booking {
   id: number; reference: string; status: BookingStatus; payment_status: PaymentStatus;
   event: EventSummary; items: BookingItem[]; subtotal_cents: number; fee_cents: number; total_cents: number;
-  currency: string; ticket_token?: string | null; checked_in_at: string | null; created_at: string; cancelled_at: string | null;
+  currency: string; ticket_token?: string | null; ticket_url?: string | null; checked_in_at: string | null; created_at: string; cancelled_at: string | null;
   attendee?: { id: number; name: string; email: string } | null;
 }
 export interface Activity {

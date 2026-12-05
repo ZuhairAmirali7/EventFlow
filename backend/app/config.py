@@ -30,6 +30,34 @@ class Settings(BaseSettings):
     # ingress = 1). 0 = ignore forwarding headers (local/test). See app/client_ip.py.
     trusted_proxy_hops: int = Field(default=0, ge=0, le=5)
 
+    # ---- v0.4.0 (every feature is off when its variable is absent) ----
+    # DB pool: v0.3.0 used 5 + 2 overflow with a 5 s timeout, which ran out under load (Nov 29: 46 x 503).
+    db_pool_size: int = Field(default=10, ge=1, le=50)
+    db_max_overflow: int = Field(default=5, ge=0, le=50)
+    db_pool_timeout: float = Field(default=10.0, gt=0, le=60)
+    # Short TTL cache for the anonymous public event list (0 = off).
+    event_list_cache_seconds: float = Field(default=0.0, ge=0, le=300)
+    # Self-healing demo: /health/live can be made to fail for N seconds via a token-protected endpoint.
+    chaos_enabled: bool = False
+    chaos_token: str | None = None
+    # User-assigned managed identity client id (Container Apps exposes only the endpoint).
+    azure_client_id: str | None = None
+    # Async tickets: Storage Queue producer + private Blob container read through the managed identity.
+    ticket_queue_url: str | None = None
+    ticket_blob_container_url: str | None = None
+    ticket_link_ttl_seconds: int = Field(default=900, ge=30, le=86400)
+    # Application Insights (OpenTelemetry). Connection string usually comes from Key Vault.
+    applicationinsights_connection_string: str | None = None
+    otel_sampling_ratio: float = Field(default=0.1, ge=0.0, le=1.0)
+
+    @property
+    def tickets_enabled(self) -> bool:
+        return bool(self.ticket_queue_url and self.ticket_blob_container_url)
+
+    @property
+    def chaos_active(self) -> bool:
+        return self.chaos_enabled and bool(self.chaos_token) and len(self.chaos_token or "") >= 16
+
     @field_validator("database_url")
     @classmethod
     def _normalise_url(cls, v: str) -> str:

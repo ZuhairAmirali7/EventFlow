@@ -144,6 +144,8 @@ jobs:
       RG: ${{ vars.AZURE_RG }}
       APP: ${{ vars.AZURE_APP_NAME }}
       MIGRATE_JOB: ${{ vars.AZURE_MIGRATE_JOB }}
+      # Express environments allow one revision and no custom suffixes: leave this variable unset there.
+      USE_SUFFIX: ${{ vars.AZURE_USE_REVISION_SUFFIX }}
       VERSION: ${{ needs.build-and-push.outputs.version }}
       IMAGE_REF: ${{ needs.build-and-push.outputs.image }}@${{ needs.build-and-push.outputs.digest }}
     steps:
@@ -197,16 +199,20 @@ jobs:
         id: deploy
         run: |
           set -euo pipefail
-          suffix="v${VERSION//[^0-9A-Za-z]/-}"
-          suffix="$(echo "$suffix" | tr '[:upper:]' '[:lower:]')"
-          if [ "${GITHUB_RUN_ATTEMPT:-1}" != "1" ]; then suffix="${suffix}-a${GITHUB_RUN_ATTEMPT}"; fi
-          echo "suffix=$suffix" >> "$GITHUB_OUTPUT"
+          suffix_args=()
+          if [ "${USE_SUFFIX:-}" = "true" ]; then
+            suffix="v${VERSION//[^0-9A-Za-z]/-}"
+            suffix="$(echo "$suffix" | tr '[:upper:]' '[:lower:]')"
+            if [ "${GITHUB_RUN_ATTEMPT:-1}" != "1" ]; then suffix="${suffix}-a${GITHUB_RUN_ATTEMPT}"; fi
+            suffix_args=(--revision-suffix "$suffix")
+          fi
+          # Only the image and version change: every other setting (Task 14 scale rules, env vars,
+          # secrets, identity) is kept by `az containerapp update`.
           az containerapp update -n "$APP" -g "$RG" \
-            --image "$IMAGE_REF" \
-            --revision-suffix "$suffix" \
+            --image "$IMAGE_REF" "${suffix_args[@]}" \
             --set-env-vars "APP_VERSION=$VERSION" "TRUSTED_PROXY_HOPS=1" \
             --only-show-errors -o none
-          new_rev="$(az containerapp revision list -n "$APP" -g "$RG" --query "[?ends_with(name, '--$suffix')].name | [0]" -o tsv)"
+          new_rev="$(az containerapp show -n "$APP" -g "$RG" --query properties.latestRevisionName -o tsv)"
           echo "rev=$new_rev" >> "$GITHUB_OUTPUT"
           echo "New revision: $new_rev"
       - name: Smoke test
@@ -245,7 +251,6 @@ jobs:
           else
             # Single mode: redeploy the previous image reference as a new revision.
             az containerapp update -n "$APP" -g "$RG" --image "$PREV_IMAGE" \
-              --revision-suffix "rollback-${GITHUB_RUN_ID}" \
               --set-env-vars "APP_VERSION=${PREV_VERSION:-unknown}" -o none
           fi
           echo "Rollback issued. Verify with: az containerapp revision list -n $APP -g $RG -o table"

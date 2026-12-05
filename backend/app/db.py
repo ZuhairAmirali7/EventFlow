@@ -8,13 +8,13 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
 
-def make_engine(url: str) -> Engine:
+def make_engine(url: str, *, pool_size: int = 10, max_overflow: int = 5, pool_timeout: float = 10.0) -> Engine:
     return create_engine(
         url,
-        pool_size=5,
-        max_overflow=2,
+        pool_size=pool_size,
+        max_overflow=max_overflow,
         pool_pre_ping=True,
-        pool_timeout=5,
+        pool_timeout=pool_timeout,
         pool_recycle=1800,
         connect_args={"connect_timeout": 3},
     )
