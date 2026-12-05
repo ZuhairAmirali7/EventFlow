@@ -147,7 +147,9 @@ jobs:
       # Express environments allow one revision and no custom suffixes: leave this variable unset there.
       USE_SUFFIX: ${{ vars.AZURE_USE_REVISION_SUFFIX }}
       VERSION: ${{ needs.build-and-push.outputs.version }}
-      IMAGE_REF: ${{ needs.build-and-push.outputs.image }}@${{ needs.build-and-push.outputs.digest }}
+      # Built from the variable, not the build job's `image` output: GitHub drops job outputs that
+      # contain a secret's value, and the image name contains the Docker Hub username.
+      IMAGE_REF: docker.io/${{ vars.DOCKERHUB_REPO }}@${{ needs.build-and-push.outputs.digest }}
     steps:
       - uses: actions/checkout@v4
       - name: Azure login (OIDC, no client secret)
