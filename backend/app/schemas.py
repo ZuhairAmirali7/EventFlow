@@ -208,6 +208,7 @@ class BookingOut(BaseModel):
     total_cents: int
     currency: str = "USD"
     ticket_token: str | None = None
+    ticket_url: str | None = None  # short-lived signed e-ticket link (owner only, when async tickets are on)
     checked_in_at: UtcOut | None
     created_at: UtcOut
     cancelled_at: UtcOut | None

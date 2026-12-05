@@ -30,15 +30,10 @@ def _http_client():  # indirection so tests can inject a mock transport
 
 
 def _get_token(client) -> str:
-    endpoint = os.environ["IDENTITY_ENDPOINT"]
-    header = os.environ["IDENTITY_HEADER"]
-    r = client.get(
-        endpoint,
-        params={"resource": "https://management.azure.com/", "api-version": "2019-08-01"},
-        headers={"X-IDENTITY-HEADER": header},
-    )
-    r.raise_for_status()
-    return r.json()["access_token"]
+    # Passes client_id=AZURE_CLIENT_ID for the user-assigned identity (the v0.3.0 bug omitted it).
+    from ..azure_identity import fetch_token
+
+    return fetch_token(client, "https://management.azure.com/")[0]
 
 
 def _parse(payload: dict) -> dict[str, Any]:

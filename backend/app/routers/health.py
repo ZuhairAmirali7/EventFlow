@@ -4,11 +4,16 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
+from .chaos import liveness_failing
+
 router = APIRouter(prefix="/health", tags=["health"])
 
 
 @router.get("/live")
-def live():
+def live(request: Request):
+    left = liveness_failing(request.app.state)
+    if left > 0:
+        return JSONResponse({"status": "failing", "reason": "chaos", "seconds_left": round(left)}, status_code=503)
     return {"status": "ok"}
 
 

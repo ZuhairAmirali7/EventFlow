@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Literal
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Request, Response
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import joinedload, selectinload
 
@@ -22,6 +22,8 @@ def _escape_like(s: str) -> str:
 
 @router.get("", response_model=Page[EventSummary])
 def list_events(
+    request: Request,
+    response: Response,
     db: DB,
     pg: Pager,
     q: str | None = Query(None, max_length=100),
@@ -31,6 +33,12 @@ def list_events(
     upcoming: bool = True,
     sort: Literal["date", "price"] = "date",
 ):
+    cache = request.app.state.event_list_cache
+    key = (q, category, date_from, date_to, upcoming, sort, pg.page, pg.page_size)
+    cached = cache.get(key)
+    if cached is not None:
+        response.headers["X-Cache"] = "HIT"
+        return cached
     conds = [Event.status == "published"]
     if upcoming:
         conds.append(Event.ends_at >= utcnow())
@@ -56,7 +64,11 @@ def list_events(
         stmt = stmt.order_by(Event.starts_at, Event.id)
     events = db.scalars(stmt.options(joinedload(Event.organizer)).limit(pg.page_size).offset(pg.offset)).unique().all()
     sums = event_summaries(db, events)
-    return Page[EventSummary](items=[sums[e.id] for e in events], page=pg.page, page_size=pg.page_size, total=total)
+    page = Page[EventSummary](items=[sums[e.id] for e in events], page=pg.page, page_size=pg.page_size, total=total)
+    if cache.enabled:
+        cache.set(key, page)
+        response.headers["X-Cache"] = "MISS"
+    return page
 
 
 @router.get("/categories", response_model=list[CategoryCount])

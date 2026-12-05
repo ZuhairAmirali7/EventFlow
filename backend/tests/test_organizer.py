@@ -4,6 +4,7 @@ from datetime import timedelta
 
 from sqlalchemy import select
 
+from app.config import get_settings
 from app.models import TicketTier, utcnow
 from tests.conftest import book
 
@@ -38,7 +39,7 @@ def test_admin_operations_requires_admin(client, org, admin, f):
     j = r.json()
     assert j["process"]["rss_bytes"] > 0 and j["process"]["threads"] >= 1
     assert j["requests"]["total"] >= 1 and "p95" in j["requests"]["latency_ms"] and "instance-local" in j["requests"]["window"]
-    assert j["database"]["status"] == "ok" and j["database"]["pool_size"] == 5
+    assert j["database"]["status"] == "ok" and j["database"]["pool_size"] == get_settings().db_pool_size == 10
     assert j["azure"]["configured"] is False and j["azure"]["metrics"] is None and j["azure"]["portal_hint"]
     assert j["system"]["app"] == "eventflow"
 
