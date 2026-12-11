@@ -18,7 +18,7 @@ from .errors import install_error_handlers
 from .logging import setup_logging
 from .metrics import Metrics
 from .middleware import ObservabilityMiddleware
-from .routers import admin, auth, bookings, chaos, events, health, organizer, system, tickets
+from .routers import admin, auth, bookings, chaos, events, files, health, organizer, system, tickets
 
 log = logging.getLogger("eventflow")
 
@@ -113,7 +113,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     install_error_handlers(app, _make_spa_handler(settings.static_dir))
 
-    for r in (health, system, auth, events, bookings, tickets, chaos, organizer, admin):
+    for r in (health, system, auth, events, bookings, tickets, files, chaos, organizer, admin):
         app.include_router(r.router)
 
     if settings.cors_origin_list:

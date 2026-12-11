@@ -10,6 +10,7 @@ const EventDetail = lazy(() => import('@/pages/EventDetail'));
 const Checkout = lazy(() => import('@/pages/Checkout'));
 const BookingPage = lazy(() => import('@/pages/BookingPage'));
 const MyBookings = lazy(() => import('@/pages/MyBookings'));
+const MyFiles = lazy(() => import('@/pages/MyFiles'));
 const Login = lazy(() => import('@/pages/Auth').then((m) => ({ default: m.Login })));
 const Register = lazy(() => import('@/pages/Auth').then((m) => ({ default: m.Register })));
 const Dashboard = lazy(() => import('@/pages/organizer/Dashboard'));
@@ -38,6 +39,7 @@ export default function App() {
           <Route path="checkout" element={<RequireRole><Checkout /></RequireRole>} />
           <Route path="bookings/:reference" element={<RequireRole><BookingPage /></RequireRole>} />
           <Route path="me/bookings" element={<RequireRole><MyBookings /></RequireRole>} />
+          <Route path="me/files" element={<RequireRole><MyFiles /></RequireRole>} />
           <Route path="organizer" element={<RequireRole roles={ORG}><OrganizerShell /></RequireRole>}>
             <Route index element={<Dashboard />} />
             <Route path="events" element={<OrganizerEvents />} />
