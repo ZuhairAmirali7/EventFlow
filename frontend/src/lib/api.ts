@@ -106,6 +106,16 @@ export const api = {
   myBookings: (p: { page?: number; page_size?: number } = {}) => request<T.Paginated<T.Booking>>(`/api/me/bookings${qs(p)}`),
   getBooking: (ref: string) => request<T.Booking>(`/api/bookings/${encodeURIComponent(ref)}`),
   cancelBooking: (ref: string) => post<T.Booking>(`/api/bookings/${encodeURIComponent(ref)}/cancel`),
+  // files (v0.5.0): direct-to-Blob transfers with short-lived user-delegation SAS URLs
+  listFiles: () => request<T.FileList>('/api/files'),
+  uploadUrl: (b: { filename: string; size: number; content_type: string }) => post<T.UploadTicket>('/api/files/upload-url', b),
+  downloadUrl: (blob: string) => request<{ url: string; expires_in: number }>(`/api/files/download-url${qs({ blob })}`),
+  putBlob: async (t: T.UploadTicket, file: File): Promise<void> => {
+    let res: Response;
+    try { res = await fetch(t.upload_url, { method: 'PUT', headers: t.headers, body: file }); }
+    catch { throw new ApiError(0, 'NETWORK_ERROR', 'Upload failed. Check your connection and try again.'); }
+    if (!res.ok) throw new ApiError(res.status, 'UPLOAD_FAILED', `Upload was rejected by storage (${res.status})`);
+  },
   // organizer
   orgEvents: (p: { page?: number; page_size?: number } = {}) => request<T.Paginated<T.EventDetail>>(`/api/organizer/events${qs(p)}`),
   createEvent: (b: T.EventCreateBody) => post<T.EventDetail>('/api/organizer/events', b),

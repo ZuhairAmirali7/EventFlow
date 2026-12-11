@@ -9,7 +9,7 @@ import { Button, LinkButton } from '@/components/ui/Button';
 
 function navItems(role: string | undefined) {
   const items = [{ to: '/', label: 'Discover', end: true }];
-  if (role) items.push({ to: '/me/bookings', label: 'My bookings', end: false });
+  if (role) items.push({ to: '/me/bookings', label: 'My bookings', end: false }, { to: '/me/files', label: 'My files', end: false });
   if (role === 'organizer' || role === 'admin') items.push({ to: '/organizer', label: 'Organizer', end: false });
   if (role === 'admin') items.push({ to: '/admin/operations', label: 'Operations', end: false });
   return items;

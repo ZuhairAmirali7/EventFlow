@@ -46,6 +46,10 @@ class Settings(BaseSettings):
     ticket_queue_url: str | None = None
     ticket_blob_container_url: str | None = None
     ticket_link_ttl_seconds: int = Field(default=900, ge=30, le=86400)
+    # v0.5.0 user uploads: private "uploads" container; browsers get short-lived user-delegation SAS URLs.
+    upload_container_url: str | None = None
+    upload_sas_ttl_seconds: int = Field(default=600, ge=60, le=3600)
+    upload_max_bytes: int = Field(default=10 * 1024 * 1024, ge=1, le=100 * 1024 * 1024)
     # Application Insights (OpenTelemetry). Connection string usually comes from Key Vault.
     applicationinsights_connection_string: str | None = None
     otel_sampling_ratio: float = Field(default=0.1, ge=0.0, le=1.0)
@@ -53,6 +57,10 @@ class Settings(BaseSettings):
     @property
     def tickets_enabled(self) -> bool:
         return bool(self.ticket_queue_url and self.ticket_blob_container_url)
+
+    @property
+    def uploads_enabled(self) -> bool:
+        return bool(self.upload_container_url)
 
     @property
     def chaos_active(self) -> bool:

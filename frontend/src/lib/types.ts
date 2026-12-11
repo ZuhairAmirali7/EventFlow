@@ -77,3 +77,7 @@ export interface EventFilters {
   q?: string; category?: string; date_from?: string; date_to?: string; upcoming?: boolean;
   sort?: 'date' | 'price'; page?: number; page_size?: number;
 }
+
+export interface UserFile { blob: string; name: string; size: number; last_modified: string }
+export interface FileList { items: UserFile[]; max_bytes: number }
+export interface UploadTicket { blob: string; upload_url: string; expires_in: number; headers: Record<string, string> }
