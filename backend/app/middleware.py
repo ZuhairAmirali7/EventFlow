@@ -4,6 +4,7 @@ import logging
 import re
 import time
 import uuid
+from urllib.parse import urlsplit
 
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -23,6 +24,16 @@ DOCS_CSP = (
     "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
     "connect-src 'self'; frame-ancestors 'none'"
 )
+
+
+def build_csp(upload_container_url: str | None) -> str:
+    """The browser PUTs uploads straight to Blob Storage, so connect-src must allow that origin."""
+    u = urlsplit(upload_container_url or "")
+    if u.scheme != "https" or not u.netloc:
+        return CSP
+    return CSP.replace("connect-src 'self';", f"connect-src 'self' https://{u.netloc};")
+
+
 PERMISSIONS_POLICY = "camera=(self), microphone=(), geolocation=(), payment=(), usb=()"
 
 
@@ -35,8 +46,9 @@ def _json_500(request_id: str) -> bytes:
 class ObservabilityMiddleware:
     """Request ID, security headers, metrics and structured access log (pure ASGI, no body buffering)."""
 
-    def __init__(self, app: ASGIApp, metrics: Metrics, hsts: bool, revision: str, replica: str):
+    def __init__(self, app: ASGIApp, metrics: Metrics, hsts: bool, revision: str, replica: str, upload_container_url: str | None = None):
         self.app = app
+        self.csp = build_csp(upload_container_url)
         self.metrics = metrics
         self.hsts = hsts
         self.revision = revision
@@ -66,7 +78,7 @@ class ObservabilityMiddleware:
                 headers["X-Content-Type-Options"] = "nosniff"
                 headers["X-Frame-Options"] = "DENY"
                 headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-                headers["Content-Security-Policy"] = DOCS_CSP if docs else CSP
+                headers["Content-Security-Policy"] = DOCS_CSP if docs else self.csp
                 headers["Permissions-Policy"] = PERMISSIONS_POLICY
                 if self.hsts:
                     headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"

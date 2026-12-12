@@ -122,7 +122,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             allow_headers=["Authorization", "Content-Type", "Idempotency-Key", "X-Request-ID"], expose_headers=["X-Request-ID"],
         )  # fmt: skip
     app.add_middleware(
-        ObservabilityMiddleware, metrics=metrics, hsts=settings.app_env != "local",
+        ObservabilityMiddleware, metrics=metrics, hsts=settings.app_env != "local", upload_container_url=settings.upload_container_url,
         revision=settings.container_app_revision, replica=settings.container_app_replica_name,
     )  # fmt: skip
     return app
