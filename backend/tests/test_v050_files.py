@@ -154,3 +154,9 @@ def test_storage_outage_is_a_503_not_a_500(files_client, storage, f, alice):
     storage["fail"] = True
     assert files_client.get("/api/files", headers=f.headers(alice)).status_code == 503
     assert files_client.post("/api/files/upload-url", headers=f.headers(alice), json={"filename": "a.txt", "size": 5}).status_code == 503
+
+
+def test_csp_allows_browser_upload_to_the_storage_origin(files_client, client):
+    origin = "https://" + CONTAINER.split("/")[2]
+    assert f"connect-src 'self' {origin};" in files_client.get("/health/live").headers["content-security-policy"]
+    assert "connect-src 'self';" in client.get("/health/live").headers["content-security-policy"]
